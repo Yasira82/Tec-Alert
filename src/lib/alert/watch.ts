@@ -5,6 +5,7 @@
 // P5). NEW-A: the gateway URL is server-only (API_GATEWAY_URL) — never shipped to client.
 import { APP_SOURCE } from '@/lib/app-source';
 import { gatewayFetch } from '@/lib/gateway-fetch';
+import { resolveProStatus as resolveSharedProStatus } from '@/lib/subscription/pro-status';
 
 const GW = process.env.API_GATEWAY_URL ?? '';
 
@@ -78,22 +79,11 @@ export async function deleteWatch(owner: string, id: string): Promise<boolean> {
 }
 
 /** The caller's LIVE Alert-Pro entitlement — from commerce (Subscription owner, C-47).
- *  Alert never STORES billing (P5); it reflects it to lift the watch cap. Failure → false. */
+ *  Alert never STORES billing (P5); it reflects it to lift the watch cap. It reads the
+ *  answer through the shared fail-closed reader (readProState via pro-status), the same
+ *  one the Pro card and Settings use, so the cap and the screens never disagree
+ *  (GPT review, Tec-Alert #68). No token or any failure → false. */
 export async function resolveProStatus(token: string | null): Promise<boolean> {
-  if (!GW || !token) return false;
-  try {
-    const res = await gatewayFetch(`${GW}/api/commerce/subscriptions/status?app=${encodeURIComponent(APP_SOURCE)}`, { headers: gwHeaders(token), cache: 'no-store' });
-    if (!res.ok) return false;
-    const d = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    // commerce returns { data: { subscription: {...} } } — unwrap the subscription
-    // (a flat shape is also tolerated). Missing this returned FREE for real Pro users.
-    const root = (d.data ?? d) as Record<string, unknown>;
-    const s = ((root.subscription ?? root) ?? {}) as Record<string, unknown>;
-    const plan = String(s.plan ?? s.tier ?? '').toUpperCase();
-    const active  = s.isActive === true || s.active === true || (plan !== '' && plan !== 'FREE');
-    const expired = s.isExpired === true;
-    const end     = s.current_period_end ?? s.currentPeriodEnd ?? s.expires_at;
-    const notExpired = !expired && (!end || new Date(String(end)).getTime() > Date.now());
-    return active && notExpired && plan !== '' && plan !== 'FREE';
-  } catch { return false; }
+  if (!token) return false;
+  return resolveSharedProStatus(token);
 }
