@@ -12,7 +12,7 @@ const pay = vi.hoisted(() => ({
   isHubNavigation:      vi.fn(() => false),
   redirectToHubPayment: vi.fn(),
   createPaymentRecord:  vi.fn(async () => 'pay-1' as string | null),
-  createU2APayment:     vi.fn(async () => ({ success: true, txid: 'tx-1' }) as unknown),
+  createU2APayment:     vi.fn(async () => ({ status: 'completed', success: true, txid: 'tx-1' }) as unknown),
 }));
 vi.mock('@/lib/pi-payment', async (orig) => ({ ...(await orig<Record<string, unknown>>()), ...pay }));
 
@@ -50,9 +50,11 @@ describe('AlertPro: one payment per tap', () => {
     expect(pay.createPaymentRecord).toHaveBeenCalledTimes(1);
     expect(pay.createU2APayment).toHaveBeenCalledTimes(1);
     expect(btn.disabled).toBe(true);
-    await act(async () => { finish({ success: true, txid: 'tx-1' }); });
+    await act(async () => { finish({ status: 'completed', success: true, txid: 'tx-1' }); });
     await flush();
-    expect(btn.disabled).toBe(false);
+    // A completed Pi payment (PaymentResult status 'completed') shows the success card.
+    expect(screen.getByText(/Pro active/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Upgrade —/ })).toBeNull();
   });
 
   it('two taps inside one render (before the button can disable) still start ONE payment', async () => {
