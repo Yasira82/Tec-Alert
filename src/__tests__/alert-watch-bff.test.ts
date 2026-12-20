@@ -57,7 +57,7 @@ describe('POST /api/bff/alert/watch (create, free-cap gated)', () => {
 
   it('a live Pro creates past the cap (unlimited — unwraps { data: { subscription } })', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(ok({ subscription: { plan: 'PRO', isActive: true, isExpired: false } }))  // sub = Pro
+      .mockResolvedValueOnce(ok({ subscription: { plan: 'PRO', isActive: true, isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' } }))  // sub = Pro
       .mockResolvedValueOnce(ok({ watch: { id: 'w9', title: 'One more', done: false } }, 201));         // create
     const { POST } = await import('@/app/api/bff/alert/watch/route');
     const res = await POST(makeReq({ cookies: { tec_user: maya, tec_access_token: 'tok' }, body: { title: 'One more', owner: 'HACKER' } }));
@@ -67,5 +67,34 @@ describe('POST /api/bff/alert/watch (create, free-cap gated)', () => {
     const create = fetchSpy.mock.calls.find(([u]) => String(u).endsWith('/api/identity/alert/watch'));
     expect(JSON.parse((create![1] as RequestInit).body as string).owner).toBe('maya'); // session, not body's HACKER
     fetchSpy.mockRestore();
+  });
+});
+
+// The cap reads Pro the same fail-closed way as the Pro card and Settings (readProState,
+// via lib/subscription/pro-status). A subscription answer missing `isActive` or its period
+// end is not Pro here either (GPT review, Tec-Alert #68).
+describe('POST /api/bff/alert/watch — the free cap uses the shared Pro reader', () => {
+  const three = [1, 2, 3].map((i) => ({ id: String(i), title: `w${i}`, done: false }));
+  const atCap = async (subscription: Record<string, unknown>) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(ok({ subscription }))       // sub
+      .mockResolvedValueOnce(ok({ watches: three }));    // at cap (3)
+    const { POST } = await import('@/app/api/bff/alert/watch/route');
+    const res = await POST(makeReq({ cookies: { tec_user: maya, tec_access_token: 'tok' }, body: { title: 'One more' } }));
+    const created = fetchSpy.mock.calls.some(([u, init]) => String(u).endsWith('/api/identity/alert/watch') && (init as RequestInit)?.method === 'POST');
+    fetchSpy.mockRestore();
+    return { status: res.status, created };
+  };
+
+  it('a paid plan with no isActive is not Pro: refused at the cap', async () => {
+    const r = await atCap({ plan: 'PRO', isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' });
+    expect(r.status).toBe(403);
+    expect(r.created).toBe(false);
+  });
+
+  it('a paid plan with no period end is not Pro: refused at the cap', async () => {
+    const r = await atCap({ plan: 'PRO', isActive: true, isExpired: false });
+    expect(r.status).toBe(403);
+    expect(r.created).toBe(false);
   });
 });
