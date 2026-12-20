@@ -5,7 +5,7 @@
 // Transaction" step. ADR-007 dual-mode: Hub navigation → Mode 1 (Hub modal);
 // standalone → Mode 2 (createU2APayment). Approves under PI_API_KEY_ALERT
 // (never the default Hub key — C-12 §11).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TEC_COLORS } from '@yasser172/tec-ui';
 import {
   isHubNavigation,
@@ -36,6 +36,9 @@ type Status = 'idle' | 'creating' | 'paying' | 'success' | 'error';
 export function AlertPro() {
   const [piReady, setPiReady] = useState(false);
   const [status,  setStatus]  = useState<Status>('idle');
+  // One payment per tap: a second tap in the same render passes the status check
+  // above (state is not updated yet), so the handler also holds a ref it sets at once.
+  const inFlight = useRef(false);
   const [message, setMessage] = useState('');
 
   // Reflect the real subscription (activated by commerce-service when a Pro payment
@@ -77,7 +80,7 @@ export function AlertPro() {
   }, []);
 
   const handleUpgrade = async () => {
-    if (status === 'creating' || status === 'paying') return;
+    if (inFlight.current || status === 'creating' || status === 'paying') return;
 
     // ADR-007 (C-76): check Hub navigation FIRST — before any Pi SDK call.
     if (isHubNavigation() || (window as { __TEC_PI_FOREIGN_SESSION?: boolean }).__TEC_PI_FOREIGN_SESSION
@@ -86,6 +89,7 @@ export function AlertPro() {
       return;
     }
 
+    inFlight.current = true;
     setStatus('creating');
     setMessage('');
     try {
@@ -108,6 +112,8 @@ export function AlertPro() {
     } catch (err) {
       setStatus('error');
       setMessage(asText(err) || 'Payment failed. Please try again.');
+    } finally {
+      inFlight.current = false;
     }
   };
 
