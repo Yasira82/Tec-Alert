@@ -77,3 +77,66 @@ describe('AlertPro: one payment per tap', () => {
     expect(pay.createPaymentRecord).toHaveBeenCalledTimes(2);
   });
 });
+
+/**
+ * Mode 1 (ADR-007, C-76): when this tab's Pi session is the Hub's, or there is no Pi SDK
+ * here, the Upgrade button hands the payment to the Hub and touches nothing else. No
+ * payment record is created here (the Hub creates its own), and Pi is never called.
+ */
+describe('AlertPro: Hub mode hands the payment to the Hub', () => {
+  const HUB_PARAMS = { amount: 5, itemId: 'alert_pro_monthly', memo: 'TEC Alert — Pro (1 month)' };
+
+  function expectHubOnly(times = 1) {
+    expect(pay.redirectToHubPayment).toHaveBeenCalledTimes(times);
+    expect(pay.redirectToHubPayment).toHaveBeenCalledWith(HUB_PARAMS);
+    expect(pay.createPaymentRecord).not.toHaveBeenCalled();
+    expect(pay.createU2APayment).not.toHaveBeenCalled();
+  }
+
+  it('a Hub entry → the Hub payment, with this plan\'s amount, item and memo; no record, no Pi', async () => {
+    pay.isHubNavigation.mockReturnValue(true);
+    const btn = await mount();
+    fireEvent.click(btn);
+    await flush();
+    expectHubOnly();
+  });
+
+  it('a foreign Pi session (the Hub owns this tab\'s Pi) → the Hub payment', async () => {
+    (window as { __TEC_PI_FOREIGN_SESSION?: boolean }).__TEC_PI_FOREIGN_SESSION = true;
+    try {
+      const btn = await mount();
+      fireEvent.click(btn);
+      await flush();
+      expectHubOnly();
+    } finally {
+      delete (window as { __TEC_PI_FOREIGN_SESSION?: boolean }).__TEC_PI_FOREIGN_SESSION;
+    }
+  });
+
+  it('no Pi SDK in this tab → the Hub payment', async () => {
+    delete (window as { Pi?: unknown }).Pi;
+    const btn = await mount();
+    fireEvent.click(btn);
+    await flush();
+    expectHubOnly();
+  });
+
+  it('Pi not ready yet → the Hub payment, never a Pi call', async () => {
+    delete (window as { __TEC_PI_READY?: boolean }).__TEC_PI_READY;
+    const btn = await mount();
+    fireEvent.click(btn);
+    await flush();
+    expectHubOnly();
+  });
+
+  it('a Hub entry leaves the button usable: going to the Hub is not an in-flight payment here', async () => {
+    pay.isHubNavigation.mockReturnValue(true);
+    const btn = await mount();
+    fireEvent.click(btn);
+    await flush();
+    expect(btn.disabled).toBe(false);
+    fireEvent.click(btn);
+    await flush();
+    expectHubOnly(2);
+  });
+});
