@@ -3,6 +3,7 @@ import {
   type Alert, type Source, type Category, type Severity,
 } from './feed';
 import { gatewayFetch } from '@/lib/gateway-fetch';
+import { gatewayCredentials, type VerifiedSession } from '@/lib/auth/verified-session';
 
 // Server-only Alert backend access (C-111). Calls the real Alert read-layer
 // (identity-service) via the gateway with the inter-service key, and maps the
@@ -12,10 +13,11 @@ import { gatewayFetch } from '@/lib/gateway-fetch';
 // to the client.
 const GW = process.env.API_GATEWAY_URL ?? '';
 
-const gwHeaders = () => ({
+// About the person's own data: their token, so the service checks the owner itself. Public: the internal key.
+const gwHeaders = (who: VerifiedSession | null = null) => ({
   'Content-Type': 'application/json',
   'x-request-id': crypto.randomUUID(),
-  ...(process.env.INTERNAL_SECRET && { 'x-internal-key': process.env.INTERNAL_SECRET }),
+  ...gatewayCredentials(who),
 });
 
 // backend (alert_notifications) → frontend Alert.
@@ -40,12 +42,13 @@ export interface ResolvedFeed { feed: Alert[]; source: 'live' | 'unavailable'; }
 // param, P6); the gateway placeholder '-' means no session (community only). An
 // unreachable backend resolves to (feed: [], source: 'unavailable') so the inbox
 // shows an honest empty state — never a fabricated sample (C-135 §4).
-export async function resolveFeed(owner: string | null, source: Source | 'all'): Promise<ResolvedFeed> {
+export async function resolveFeed(who: VerifiedSession | null, source: Source | 'all'): Promise<ResolvedFeed> {
+  const owner = who?.username ?? null;
   if (GW) {
     try {
       const res = await gatewayFetch(
         `${GW}/api/identity/alert/feed/${encodeURIComponent(owner || '-')}?source=${encodeURIComponent(source)}`,
-        { headers: gwHeaders(), cache: 'no-store' },
+        { headers: gwHeaders(who), cache: 'no-store' },
       );
       if (res.ok) {
         const rows = (await res.json().catch(() => ({})))?.data?.feed;
@@ -67,12 +70,12 @@ export interface ResolvedAlert { alert: Alert | null; source: 'live' | 'unavaila
 // `viewer` is the session user (server-resolved — never a client value, P6). The
 // backend shows a platform-wide finding only to an operator (C-111, 2026-09-28), so
 // without it such an alert is a 404, which is the right answer for everyone else.
-export async function resolveAlert(id: string, viewer?: string | null): Promise<ResolvedAlert> {
+export async function resolveAlert(id: string, viewer: VerifiedSession | null = null): Promise<ResolvedAlert> {
   if (GW) {
     try {
-      const q = viewer ? `?owner=${encodeURIComponent(viewer)}` : '';
+      const q = viewer?.username ? `?owner=${encodeURIComponent(viewer.username)}` : '';
       const res = await gatewayFetch(`${GW}/api/identity/alert/alert/${encodeURIComponent(id)}${q}`, {
-        headers: gwHeaders(), cache: 'no-store',
+        headers: gwHeaders(viewer), cache: 'no-store',
       });
       if (res.ok) {
         const a = (await res.json().catch(() => ({})))?.data?.alert;

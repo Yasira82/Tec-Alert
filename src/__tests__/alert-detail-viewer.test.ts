@@ -12,6 +12,7 @@ beforeEach(() => {
   process.env.INTERNAL_SECRET = 'secret';
 });
 
+const signedIn = (username: string) => ({ id: `id-${username}`, username, token: 'tok' });
 const ok = () => new Response(JSON.stringify({ data: { alert: { slug: 'x' } } }), { status: 200 });
 
 describe('resolveAlert — viewer', () => {
@@ -19,7 +20,7 @@ describe('resolveAlert — viewer', () => {
     const fetchMock = vi.fn().mockResolvedValue(ok());
     vi.stubGlobal('fetch', fetchMock);
     const { resolveAlert } = await import('@/lib/alert/server');
-    await resolveAlert('finding-total_payments-2026-09-14', 'yasser');
+    await resolveAlert('finding-total_payments-2026-09-14', signedIn('yasser'));
     expect(fetchMock).toHaveBeenCalledWith(`${GW}/api/identity/alert/alert/finding-total_payments-2026-09-14?owner=yasser`, expect.anything());
   });
 
@@ -34,6 +35,6 @@ describe('resolveAlert — viewer', () => {
   it('a 404 (not an operator, or not found) is an authoritative "not found"', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 404 })));
     const { resolveAlert } = await import('@/lib/alert/server');
-    expect(await resolveAlert('finding-x', 'pioneer')).toEqual({ alert: null, source: 'live' });
+    expect(await resolveAlert('finding-x', signedIn('pioneer'))).toEqual({ alert: null, source: 'live' });
   });
 });

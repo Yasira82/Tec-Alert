@@ -6,16 +6,17 @@
 import { APP_SOURCE } from '@/lib/app-source';
 import { gatewayFetch } from '@/lib/gateway-fetch';
 import { resolveProStatus as resolveSharedProStatus } from '@/lib/subscription/pro-status';
+import { gatewayCredentials, type VerifiedSession } from '@/lib/auth/verified-session';
 
 const GW = process.env.API_GATEWAY_URL ?? '';
 
 export const FREE_WATCH_CAP = 3;
 
-const gwHeaders = (token?: string | null) => ({
+// The watchlist is one person's: their token, so the service checks the owner itself.
+const gwHeaders = (who: VerifiedSession) => ({
   'Content-Type': 'application/json',
   'x-request-id': crypto.randomUUID(),
-  ...(process.env.INTERNAL_SECRET && { 'x-internal-key': process.env.INTERNAL_SECRET }),
-  ...(token && { Authorization: `Bearer ${token}` }),
+  ...gatewayCredentials(who),
 });
 
 export interface Watch { id: string; title: string; note?: string; done: boolean; }
@@ -28,10 +29,11 @@ const toWatch = (o: Record<string, unknown>): Watch => ({
 });
 
 /** The caller's OWN watches (own-scope). [] on unreachable / no owner. */
-export async function resolveWatches(owner: string | null): Promise<Watch[]> {
-  if (!GW || !owner) return [];
+export async function resolveWatches(who: VerifiedSession | null): Promise<Watch[]> {
+  const owner = who?.username;
+  if (!GW || !who || !owner) return [];
   try {
-    const res = await gatewayFetch(`${GW}/api/identity/alert/watch/${encodeURIComponent(owner)}`, { headers: gwHeaders(), cache: 'no-store' });
+    const res = await gatewayFetch(`${GW}/api/identity/alert/watch/${encodeURIComponent(owner)}`, { headers: gwHeaders(who), cache: 'no-store' });
     if (!res.ok) return [];
     const rows = (await res.json().catch(() => ({})))?.data?.watches;
     return Array.isArray(rows) ? rows.map((w) => toWatch(w as Record<string, unknown>)) : [];
@@ -41,11 +43,13 @@ export async function resolveWatches(owner: string | null): Promise<Watch[]> {
 export interface CreateResult { ok: boolean; status: number; watch?: Watch; error?: string; }
 
 /** Create a watch (owner = session identity, passed by the BFF, never the client body). */
-export async function createWatch(owner: string, input: { title: string; note?: string }): Promise<CreateResult> {
+export async function createWatch(who: VerifiedSession, input: { title: string; note?: string }): Promise<CreateResult> {
+  const owner = who.username;
+  if (!owner) return { ok: false, status: 401, error: 'Sign in to add a watch.' };
   if (!GW) return { ok: false, status: 503, error: 'Alert is unavailable right now.' };
   try {
     const res = await gatewayFetch(`${GW}/api/identity/alert/watch`, {
-      method: 'POST', headers: gwHeaders(), body: JSON.stringify({ owner, ...input }), cache: 'no-store',
+      method: 'POST', headers: gwHeaders(who), body: JSON.stringify({ owner, ...input }), cache: 'no-store',
     });
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (res.ok) {
@@ -57,22 +61,24 @@ export async function createWatch(owner: string, input: { title: string; note?: 
 }
 
 /** Toggle a watch done/undone (owner-scoped). */
-export async function setWatchDone(owner: string, id: string, done: boolean): Promise<boolean> {
+export async function setWatchDone(who: VerifiedSession, id: string, done: boolean): Promise<boolean> {
+  const owner = who.username;
   if (!GW || !owner) return false;
   try {
     const res = await gatewayFetch(`${GW}/api/identity/alert/watch/${encodeURIComponent(owner)}/${encodeURIComponent(id)}`, {
-      method: 'PATCH', headers: gwHeaders(), body: JSON.stringify({ done }), cache: 'no-store',
+      method: 'PATCH', headers: gwHeaders(who), body: JSON.stringify({ done }), cache: 'no-store',
     });
     return res.ok;
   } catch { return false; }
 }
 
 /** Delete the caller's OWN watch (owner-scoped). */
-export async function deleteWatch(owner: string, id: string): Promise<boolean> {
+export async function deleteWatch(who: VerifiedSession, id: string): Promise<boolean> {
+  const owner = who.username;
   if (!GW || !owner) return false;
   try {
     const res = await gatewayFetch(`${GW}/api/identity/alert/watch/${encodeURIComponent(owner)}/${encodeURIComponent(id)}`, {
-      method: 'DELETE', headers: gwHeaders(), cache: 'no-store',
+      method: 'DELETE', headers: gwHeaders(who), cache: 'no-store',
     });
     return res.ok;
   } catch { return false; }

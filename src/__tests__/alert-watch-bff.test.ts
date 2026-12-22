@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
+import { ACCESS_COOKIE } from '@/lib/session-refresh';
+import { SECRET, tokenFor } from './helpers/signed-in';
 
 // TEC Alert — watchlist BFF (C-111). The caller's OWN reminders. Identity is the session
 // (P6 — never a client field). The FREE cap is enforced server-side from the live
@@ -18,13 +20,13 @@ const makeReq = (opts: { cookies?: Record<string, string>; body?: unknown; metho
   });
 };
 const ok = (data: unknown, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => ({ data }) } as Response);
-const maya = JSON.stringify({ piUsername: 'maya' });
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.resetModules();
   process.env.API_GATEWAY_URL = GW;
   process.env.INTERNAL_SECRET = 'secret';
+  process.env.JWT_SECRET = SECRET;
 });
 
 describe('POST /api/bff/alert/watch (create, free-cap gated)', () => {
@@ -36,7 +38,7 @@ describe('POST /api/bff/alert/watch (create, free-cap gated)', () => {
 
   it('400 on an empty title', async () => {
     const { POST } = await import('@/app/api/bff/alert/watch/route');
-    const res = await POST(makeReq({ cookies: { tec_user: maya }, body: { title: '   ' } }));
+    const res = await POST(makeReq({ cookies: { [ACCESS_COOKIE]: await tokenFor('maya') }, body: { title: '   ' } }));
     expect(res.status).toBe(400);
   });
 
@@ -46,7 +48,7 @@ describe('POST /api/bff/alert/watch (create, free-cap gated)', () => {
       .mockResolvedValueOnce(ok({ subscription: { plan: 'FREE', isActive: true } }))  // sub = not Pro
       .mockResolvedValueOnce(ok({ watches: three }));                                 // at cap (3)
     const { POST } = await import('@/app/api/bff/alert/watch/route');
-    const res = await POST(makeReq({ cookies: { tec_user: maya, tec_access_token: 'tok' }, body: { title: 'One more' } }));
+    const res = await POST(makeReq({ cookies: { [ACCESS_COOKIE]: await tokenFor('maya') }, body: { title: 'One more' } }));
     const json = await res.json();
     expect(res.status).toBe(403);
     expect(json.capped).toBe(true);
@@ -60,7 +62,7 @@ describe('POST /api/bff/alert/watch (create, free-cap gated)', () => {
       .mockResolvedValueOnce(ok({ subscription: { plan: 'PRO', isActive: true, isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' } }))  // sub = Pro
       .mockResolvedValueOnce(ok({ watch: { id: 'w9', title: 'One more', done: false } }, 201));         // create
     const { POST } = await import('@/app/api/bff/alert/watch/route');
-    const res = await POST(makeReq({ cookies: { tec_user: maya, tec_access_token: 'tok' }, body: { title: 'One more', owner: 'HACKER' } }));
+    const res = await POST(makeReq({ cookies: { [ACCESS_COOKIE]: await tokenFor('maya') }, body: { title: 'One more', owner: 'HACKER' } }));
     const json = await res.json();
     expect(res.status).toBe(200);
     expect(json.ok).toBe(true);
@@ -80,7 +82,7 @@ describe('POST /api/bff/alert/watch — the free cap uses the shared Pro reader'
       .mockResolvedValueOnce(ok({ subscription }))       // sub
       .mockResolvedValueOnce(ok({ watches: three }));    // at cap (3)
     const { POST } = await import('@/app/api/bff/alert/watch/route');
-    const res = await POST(makeReq({ cookies: { tec_user: maya, tec_access_token: 'tok' }, body: { title: 'One more' } }));
+    const res = await POST(makeReq({ cookies: { [ACCESS_COOKIE]: await tokenFor('maya') }, body: { title: 'One more' } }));
     const created = fetchSpy.mock.calls.some(([u, init]) => String(u).endsWith('/api/identity/alert/watch') && (init as RequestInit)?.method === 'POST');
     fetchSpy.mockRestore();
     return { status: res.status, created };
